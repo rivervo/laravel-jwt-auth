@@ -4,6 +4,14 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.2.2 — 2026-12-02
+
+### Security
+
+- The `Authenticate`, `Check`, and `AuthenticateAndRenew` middleware (`jwt.auth`, `jwt.check`, `jwt.renew`) didn't check the token's `prv` claim, so in an application with more than one subject model, a token issued for one model authenticated the row with the same ID of another. They now check it as the guard does; a token locked to another model gets "User not found". Tokens without `prv` behave as before.
+- Refreshing with `reset_claims` dropped the `prv` claim, so the new token was no longer locked to its model. The refreshed token now keeps `prv`.
+- `attempt`, `validate`, and `once` returned sooner for a login without an account than for a wrong password, which let the response time reveal which logins have accounts. A failed attempt now takes as long either way.
+
 ## 0.2.1 — 2026-12-02
 
 - Fixed: the `InputSource` parser read only the body input, so with a chain that has `InputSource` but not `QueryString`, a `GET` request with `?token=` wasn't authenticated. It now reads `$request->input('token')` as PHP does: the body's field, or else the query string parameter.

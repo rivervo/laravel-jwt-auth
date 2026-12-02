@@ -114,3 +114,44 @@ async fn authenticate_and_renew_sends_a_new_token(app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn the_middleware_dont_authenticate_a_token_for_another_model(app: Application) -> laravel::Result<()> {
+    create_user("taylor@laravel.com").await?;
+    let team = common::create_team("Laravel").await?;
+    let token = token_for(&app, "taylor@laravel.com").await;
+    assert_eq!(claims(&token)["sub"], team.id.to_string());
+
+    // The user's token names the user model in `prv`, so the team with the same ID isn't its user...
+    app.get("/api/jwt/team")
+        .token(&token)
+        .await
+        .assert_status(401)
+        .assert_json_path("message", "User not found");
+    app.get("/api/jwt/team/renew").token(&token).await.assert_status(401);
+    app.get("/api/jwt/team/check")
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_see("guest");
+
+    // ...while a token without `prv` still authenticates either model, as in jwt-auth.
+    let unlocked = common::php_token(
+        &serde_json::json!({
+            "iss": "http://localhost/api/auth/login",
+            "iat": laravel::now().timestamp().as_second(),
+            "exp": laravel::now().timestamp().as_second() + 3600,
+            "nbf": laravel::now().timestamp().as_second(),
+            "jti": "Ab3dEf6hIj9kLm2n",
+            "sub": team.id.to_string(),
+        }),
+        common::SECRET,
+    );
+    app.get("/api/jwt/team")
+        .token(&unlocked)
+        .await
+        .assert_ok()
+        .assert_see("Laravel");
+
+    Ok(())
+}

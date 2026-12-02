@@ -123,6 +123,10 @@ pub async fn refresh(guard: JwtGuard<User>) -> laravel::Result<String> {
     guard.refresh(false, false).await
 }
 
+pub async fn refresh_resetting_claims(guard: JwtGuard<User>) -> laravel::Result<String> {
+    guard.refresh(false, true).await
+}
+
 pub async fn payload(guard: JwtGuard<User>) -> laravel::Result<Json<Value>> {
     Ok(Json(Value::Object(guard.payload().await?.to_array())))
 }
@@ -184,6 +188,19 @@ pub fn configure() -> ApplicationBuilder {
                 route
                     .get("/team", async |team: Authenticated<Team>| team.name.clone())
                     .middleware(authenticate::<Team>());
+                route
+                    .get("/jwt/team", async |team: Authenticated<Team>| team.name.clone())
+                    .middleware(Authenticate::<Team>::new());
+                route
+                    .get("/jwt/team/check", async |guard: JwtGuard<Team>| {
+                        // The user the middleware authenticated, without reading the token again...
+                        guard.get_user().map_or_else(|| "guest".to_owned(), |team| team.name)
+                    })
+                    .middleware(Check::<Team>::new());
+                route
+                    .get("/jwt/team/renew", async |team: Authenticated<Team>| team.name.clone())
+                    .middleware(AuthenticateAndRenew::<Team>::new());
+                route.post("/auth/refresh/reset", refresh_resetting_claims);
             });
         })
         .with_migrations(laravel::db::migrations!("tests/database/migrations"))

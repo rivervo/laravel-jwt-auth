@@ -296,15 +296,18 @@ impl<U: JwtSubject> JwtGuard<U> {
         let user = self.users.find_for_login(login).await?;
         self.lock().last_attempted.clone_from(&user);
 
-        let Some(user) = user else {
-            return Ok(None);
-        };
-        let Some(hash) = user.auth_password() else {
+        // A failed attempt takes as long whether or not the user exists, so the time it takes
+        // doesn't tell which logins have accounts...
+        let Some(hash) = user.as_ref().and_then(U::auth_password) else {
+            waste_time(password).await;
             return Ok(None);
         };
         if !laravel::hash::check(password.as_str(), hash).await {
             return Ok(None);
         }
+        let Some(user) = user else {
+            return Ok(None);
+        };
 
         if !log_in {
             return Ok(Some(String::new()));
@@ -425,8 +428,8 @@ impl<U: JwtSubject> JwtGuard<U> {
     ///
     /// The new token keeps the first token's `iat`, so tokens can only be refreshed within
     /// [`refresh_ttl`](crate::JwtConfig::refresh_ttl) of the first login. With `reset_claims`, it
-    /// keeps only `sub` and the [persistent claims](crate::JwtConfig::persistent_claims) of the
-    /// current token, and loses the others, `prv` included.
+    /// keeps only `sub`, `prv`, and the [persistent claims](crate::JwtConfig::persistent_claims)
+    /// of the current token, and loses the others.
     ///
     /// # Errors
     ///
@@ -561,6 +564,13 @@ impl<U: JwtSubject> JwtGuard<U> {
         };
 
         let payload = jwt.get_payload().await?;
+
+        // A token locked to another model has no user of this one, even when that model has a
+        // row with the same ID...
+        if !subject_matches::<U>(&payload) {
+            return Ok(None);
+        }
+
         let user = self.find_by_identifier(&payload["sub"]).await?;
         self.lock().user.clone_from(&user);
 
@@ -582,6 +592,18 @@ impl<U: JwtSubject> JwtGuard<U> {
     pub(crate) fn has_token(&self) -> bool {
         self.lock().jwt.source.parse().is_some()
     }
+}
+
+/// Spends the time a password check takes, for a login without a user or a password hash to check
+/// the password against.
+async fn waste_time(password: &Password) {
+    let password = password.as_str();
+    let mut end = password.len().min(laravel::hash::MAX_PASSWORD_BYTES);
+    while !password.is_char_boundary(end) {
+        end -= 1;
+    }
+
+    let _ = laravel::hash::make(&password[..end]).await;
 }
 
 /// Whether the payload's `prv` claim, if any, is the hash of `U`'s model: the guard's

@@ -357,3 +357,52 @@ async fn a_short_secret_fails_as_lcobucci_does() -> laravel::Result<()> {
     })
     .await
 }
+
+#[laravel::test(app = common::create)]
+async fn refreshing_with_reset_claims_keeps_the_subject_lock(app: Application) -> laravel::Result<()> {
+    create_user("taylor@laravel.com").await?;
+    create_team("Laravel").await?;
+    let token = token_for(&app, "taylor@laravel.com").await;
+
+    let response = app.post("/api/auth/refresh/reset").token(&token).await;
+    response.assert_ok();
+    let refreshed = response.text();
+
+    assert_eq!(claims(&refreshed)["prv"], claims(&token)["prv"]);
+    assert!(claims(&refreshed).get("email").is_none());
+    app.get("/api/auth/me").token(&refreshed).await.assert_ok();
+    app.get("/api/team").token(&refreshed).await.assert_status(401);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn failed_logins_take_as_long_without_an_account() -> laravel::Result<()> {
+    let app = common::configure()
+        .with_config(|config, _| config.hashing.rounds = 10)
+        .create();
+
+    app.scope(async || {
+        create_user("taylor@laravel.com").await?;
+        let attempt = async |email: &str| {
+            let started = std::time::Instant::now();
+            app.post("/api/auth/login")
+                .json(json!({ "email": email, "password": "wrong-password" }))
+                .await
+                .assert_status(401);
+            started.elapsed()
+        };
+
+        attempt("taylor@laravel.com").await;
+        let wrong_password = attempt("taylor@laravel.com").await;
+        let missing_account = attempt("nobody@laravel.com").await;
+
+        assert!(
+            missing_account * 2 >= wrong_password,
+            "a missing account took {missing_account:?}, a wrong password {wrong_password:?}"
+        );
+
+        Ok(())
+    })
+    .await
+}

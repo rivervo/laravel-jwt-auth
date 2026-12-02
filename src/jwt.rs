@@ -311,7 +311,7 @@ impl Jwt {
     ///
     /// The new token keeps the old one's `iat`, so it can only be refreshed within the refresh
     /// TTL of the first token. Without `reset_claims` it keeps every other claim of the old token
-    /// too; with it, only `sub` and the persistent claims.
+    /// too; with it, only `sub`, `prv`, and the persistent claims.
     pub(crate) async fn refresh(&self, force_forever: bool, reset_claims: bool) -> laravel::Result<String> {
         let token = self.require_token()?;
         let config = config::current();
@@ -326,6 +326,10 @@ impl Jwt {
         }
         claims.insert("sub".to_owned(), payload["sub"].clone());
         claims.insert("iat".to_owned(), payload["iat"].clone());
+        // The new token stays locked to the old one's model, even when its claims are reset...
+        if let Some(prv) = payload.claims().get("prv") {
+            claims.insert("prv".to_owned(), prv.clone());
+        }
 
         if config.blacklist_enabled {
             self.invalidate_token(&token, force_forever, true, &config).await?;

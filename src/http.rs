@@ -53,8 +53,8 @@ middleware!(
     /// });
     /// ```
     ///
-    /// Like jwt-auth's middleware, it finds the user by the token's `sub` claim without checking
-    /// the `prv` claim; the [guard](crate::authenticate) checks both.
+    /// A token whose `prv` claim names another model gets "User not found", as the
+    /// [guard](crate::authenticate) doesn't authenticate it either.
     Authenticate
 );
 

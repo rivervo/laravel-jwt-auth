@@ -4,6 +4,10 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-02
+
+- Fixed: the `InputSource` parser read only the body input, so with a chain that has `InputSource` but not `QueryString`, a `GET` request with `?token=` wasn't authenticated. It now reads `$request->input('token')` as PHP does: the body's field, or else the query string parameter.
+
 ## 0.2.0 — 2026-12-02
 
 - `ES512` tokens, signed with the `p521` crate.

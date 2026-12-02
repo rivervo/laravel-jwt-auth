@@ -105,10 +105,14 @@ fn hex(byte: u8) -> Option<u8> {
 }
 
 /// A cookie's value, as the request sent it. On `web` routes, Laravel has already decrypted it.
-/// The request input's `key` field, when the body was read: `InputSource`.
+/// The request input's `key` field: `InputSource`, which reads `$request->input($key)`. That is
+/// the body's field when the body was read and has it, or else the query string parameter.
 fn input(request: &laravel::http::Request, key: &str) -> Option<String> {
-    let input = request.parse::<serde_json::Map<String, Value>>().ok()?;
-    match input.get(key)? {
+    let body = request.parse::<serde_json::Map<String, Value>>().unwrap_or_default();
+    let Some(value) = body.get(key) else {
+        return request.uri().query().and_then(|query| query_param(query, key));
+    };
+    match value {
         Value::String(token) => Some(token.clone()),
         Value::Null => None,
         other => Some(other.to_string()),

@@ -124,6 +124,27 @@ async fn the_chain_can_be_replaced(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+fn only_input_source() -> Application {
+    common::with_config(|config| {
+        config.parser.set_chain(vec![TokenParser::InputSource]);
+    })
+}
+
+/// `InputSource` reads `$request->input('token')`, which includes the query string, so a `GET`
+/// request with `?token=` authenticates even without the `QueryString` parser.
+#[laravel::test(app = only_input_source)]
+async fn the_input_source_reads_the_query_string(app: Application) -> laravel::Result<()> {
+    create_user("taylor@laravel.com").await?;
+    let token = token_for(&app, "taylor@laravel.com").await;
+
+    app.get(format!("/api/check?token={token}"))
+        .await
+        .assert_see("taylor@laravel.com");
+    app.get("/api/check").token(&token).await.assert_see("guest");
+    app.get("/api/check?token=").await.assert_see("guest");
+    Ok(())
+}
+
 fn with_custom_claim() -> Application {
     common::with_config(|config| {
         config.custom_claims.push(CustomClaim::new("tenant", |value| {

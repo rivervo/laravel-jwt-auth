@@ -1,0 +1,31 @@
+[package]
+name = "laravel-jwt-auth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "JSON Web Token authentication for Laravel Rust: a port of tymon/jwt-auth."
+repository = "https://github.com/rivervo/laravel-jwt-auth"
+readme = "README.md"
+keywords = ["laravel", "jwt", "authentication", "jsonwebtoken", "api"]
+categories = ["web-programming", "authentication"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE.md", "CHANGELOG.md", "rustfmt.toml"]
+
+[dependencies]
+laravel-rust = { version = "0.1.4", default-features = false }
+hex = "0.4"
+indexmap = { version = "2", features = ["serde"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "rust_crypto"] }
+p256 = { version = "0.14", default-features = false, features = ["pem", "pkcs8"] }
+p384 = { version = "0.14", default-features = false, features = ["pem", "pkcs8"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1.4", default-features = false, features = ["database", "database-sqlite"] }
+base64 = "0.22"
+hmac = "0.12"
+sha2 = "0.10"
+tempfile = "3"

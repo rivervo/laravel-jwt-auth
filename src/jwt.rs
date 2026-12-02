@@ -7,7 +7,8 @@ use crate::blacklist::Blacklist;
 use crate::codec;
 use crate::config::{self, JwtConfig};
 use crate::errors::JwtError;
-use crate::payload::{Claims, DEFAULT_CLAIMS, Payload, now_seconds, validate_create};
+use crate::parser::TokenParser;
+use crate::payload::{Claims, Payload, now_seconds, validate_create};
 use crate::subject::JwtSubject;
 
 /// The places a token is read from, in the order jwt-auth's parser chain tries them:
@@ -17,37 +18,34 @@ pub(crate) struct TokenSource {
     candidates: Vec<Option<String>>,
 }
 
-/// The key that the query string, input, route parameter, and cookie parsers read.
-pub(crate) const KEY: &str = "token";
-
-#[laravel::input]
-struct TokenInput {
-    #[serde(default)]
-    token: Option<String>,
-}
-
 impl TokenSource {
     /// The candidates from the request. The body's input is only there when it was read, as in
     /// a handler or after [`load_input`](laravel::http::Request::load_input) in a middleware.
     pub(crate) fn of(request: &laravel::http::Request) -> Self {
-        let input = request.parse::<TokenInput>().ok().and_then(|input| input.token);
+        let parser = config::current().parser;
+        let key = parser.key.as_str();
 
-        Self {
-            candidates: vec![
-                request.header("authorization").and_then(auth_header),
-                request.uri().query().and_then(|query| query_param(query, KEY)),
-                input,
-                request
+        let candidates = parser
+            .chain
+            .iter()
+            .map(|source| match source {
+                TokenParser::AuthHeaders => request
+                    .header(&parser.header_name)
+                    .and_then(|value| auth_header(value, &parser.header_prefix)),
+                TokenParser::QueryString => request.uri().query().and_then(|query| query_param(query, key)),
+                TokenParser::InputSource => input(request, key),
+                TokenParser::RouteParams => request
                     .current_route()
-                    .and_then(|route| route.param(KEY))
+                    .and_then(|route| route.param(key))
                     .map(str::to_owned),
-                cookie(request, KEY),
-            ],
-        }
+                TokenParser::Cookies => cookie(request, key),
+                TokenParser::Custom(parse) => parse(request),
+            })
+            .collect();
+
+        Self { candidates }
     }
 
-    /// The first token the parsers find: `$parser->parseToken()`. PHP skips falsy values, so an
-    /// empty string and `"0"` don't count.
     pub(crate) fn parse(&self) -> Option<String> {
         self.candidates
             .iter()
@@ -58,10 +56,11 @@ impl TokenSource {
 }
 
 /// The `AuthHeaders` parser: the text after the last `bearer` (in any case), up to a comma.
-pub(crate) fn auth_header(header: &str) -> Option<String> {
+pub(crate) fn auth_header(header: &str, prefix: &str) -> Option<String> {
     let lower = header.to_ascii_lowercase();
-    let position = lower.rfind("bearer")?;
-    let rest = &header[position + "bearer".len()..];
+    let prefix = prefix.to_ascii_lowercase();
+    let position = lower.rfind(&prefix)?;
+    let rest = &header[position + prefix.len()..];
     let rest = rest.split_once(',').map_or(rest, |(token, _)| token);
 
     Some(codec::php_trim(rest).to_owned())
@@ -106,6 +105,16 @@ fn hex(byte: u8) -> Option<u8> {
 }
 
 /// A cookie's value, as the request sent it. On `web` routes, Laravel has already decrypted it.
+/// The request input's `key` field, when the body was read: `InputSource`.
+fn input(request: &laravel::http::Request, key: &str) -> Option<String> {
+    let input = request.parse::<serde_json::Map<String, Value>>().ok()?;
+    match input.get(key)? {
+        Value::String(token) => Some(token.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    }
+}
+
 fn cookie(request: &laravel::http::Request, name: &str) -> Option<String> {
     request.cookie(name)
 }
@@ -185,8 +194,8 @@ impl Jwt {
         let now = now_seconds();
         let ttl = self.ttl(config);
 
-        for name in DEFAULT_CLAIMS {
-            let value = match name {
+        for name in &config.default_claims {
+            let value = match name.as_str() {
                 "iss" => Value::from(self.issuer.clone()),
                 "iat" | "nbf" => Value::from(now),
                 "exp" => match ttl {
@@ -195,7 +204,7 @@ impl Jwt {
                 },
                 _ => Value::from(laravel::str::random(16)),
             };
-            claims.insert(name.to_owned(), value);
+            claims.insert(name.clone(), value);
         }
 
         for (name, value) in custom {
@@ -210,6 +219,11 @@ impl Jwt {
     }
 
     /// The payload for a subject: `$jwt->makePayload($subject)`.
+    /// A payload of the custom claims alone: `JWTFactory::make()`.
+    pub(crate) fn make_custom(&self, config: &JwtConfig) -> laravel::Result<Payload> {
+        self.make(Claims::new(), self.custom_claims.clone(), false, config)
+    }
+
     pub(crate) fn make_payload<U: JwtSubject>(&self, subject: &U, config: &JwtConfig) -> laravel::Result<Payload> {
         let mut claims = Claims::new();
         claims.insert("sub".to_owned(), subject.get_jwt_identifier());
@@ -341,13 +355,19 @@ mod tests {
 
     #[test]
     fn the_auth_header_parser_reads_bearer_tokens() {
-        assert_eq!(auth_header("Bearer foobar").as_deref(), Some("foobar"));
-        assert_eq!(auth_header("bearer foobar").as_deref(), Some("foobar"));
-        assert_eq!(auth_header("Bearer foobar, Basic abc").as_deref(), Some("foobar"));
-        assert_eq!(auth_header("Basic abc, Bearer foobar").as_deref(), Some("foobar"));
-        assert_eq!(auth_header("Bearer  foobar ").as_deref(), Some("foobar"));
-        assert_eq!(auth_header("Basic abc"), None);
-        assert_eq!(auth_header("Bearer ").as_deref(), Some(""));
+        assert_eq!(auth_header("Bearer foobar", "bearer").as_deref(), Some("foobar"));
+        assert_eq!(auth_header("bearer foobar", "bearer").as_deref(), Some("foobar"));
+        assert_eq!(
+            auth_header("Bearer foobar, Basic abc", "bearer").as_deref(),
+            Some("foobar")
+        );
+        assert_eq!(
+            auth_header("Basic abc, Bearer foobar", "bearer").as_deref(),
+            Some("foobar")
+        );
+        assert_eq!(auth_header("Bearer  foobar ", "bearer").as_deref(), Some("foobar"));
+        assert_eq!(auth_header("Basic abc", "bearer"), None);
+        assert_eq!(auth_header("Bearer ", "bearer").as_deref(), Some(""));
     }
 
     #[test]

@@ -11,8 +11,47 @@ use crate::errors::JwtError;
 /// A payload's claims by name, in the order the token holds them.
 pub type Claims = IndexMap<String, Value>;
 
-/// The claims that the payload factory adds to every payload: `Factory::$defaultClaims`.
-pub(crate) const DEFAULT_CLAIMS: [&str; 5] = ["iss", "iat", "exp", "nbf", "jti"];
+type ClaimValidator = std::sync::Arc<dyn Fn(&Value) -> Result<(), String> + Send + Sync>;
+
+/// A claim of your own: what `Claims\Factory::extend($name, $class)` registers. Its validator
+/// runs on every payload that has the claim, and an `Err` rejects the token as invalid with
+/// that message, as a claim class's `validatePayload()` throwing `TokenInvalidException`.
+///
+/// ```ignore
+/// use laravel_jwt_auth::{CustomClaim, JwtConfig};
+///
+/// config.section_mut::<JwtConfig>().custom_claims.push(CustomClaim::new("tenant", |value| {
+///     if value.is_string() { Ok(()) } else { Err("Invalid value provided for claim [tenant]".into()) }
+/// }));
+/// ```
+#[derive(Clone)]
+pub struct CustomClaim {
+    /// The claim's name.
+    pub name: String,
+    validate: ClaimValidator,
+}
+
+impl CustomClaim {
+    /// A claim validated by `validate`.
+    pub fn new(
+        name: impl Into<String>,
+        validate: impl Fn(&Value) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            validate: std::sync::Arc::new(validate),
+        }
+    }
+}
+
+impl std::fmt::Debug for CustomClaim {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CustomClaim")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
 
 /// A token's validated claims: jwt-auth's immutable `Payload`.
 ///
@@ -34,6 +73,41 @@ impl Payload {
         validate(&claims, refresh_flow, config)?;
 
         Ok(Self { claims })
+    }
+
+    /// The `iss` claim: `$payload->getIssuer()`.
+    pub fn issuer(&self) -> Option<&Value> {
+        self.claims.get("iss")
+    }
+
+    /// The `iat` claim: `$payload->getIssuedAt()`.
+    pub fn issued_at(&self) -> Option<i64> {
+        self.claims.get("iat").and_then(number).map(|seconds| seconds as i64)
+    }
+
+    /// The `exp` claim: `$payload->getExpiration()`.
+    pub fn expiration(&self) -> Option<i64> {
+        self.claims.get("exp").and_then(number).map(|seconds| seconds as i64)
+    }
+
+    /// The `nbf` claim: `$payload->getNotBefore()`.
+    pub fn not_before(&self) -> Option<i64> {
+        self.claims.get("nbf").and_then(number).map(|seconds| seconds as i64)
+    }
+
+    /// The `sub` claim: `$payload->getSubject()`.
+    pub fn subject(&self) -> Option<&Value> {
+        self.claims.get("sub")
+    }
+
+    /// The `jti` claim: `$payload->getJwtId()`.
+    pub fn jwt_id(&self) -> Option<&Value> {
+        self.claims.get("jti")
+    }
+
+    /// The `aud` claim: `$payload->getAudience()`.
+    pub fn audience(&self) -> Option<&Value> {
+        self.claims.get("aud")
     }
 
     /// The value of a claim, or `None` when the payload doesn't have it: `$payload->get('sub')`.
@@ -146,6 +220,17 @@ fn validate(claims: &Claims, refresh_flow: bool, config: &JwtConfig) -> laravel:
     let required = &config.required_claims;
     if !required.is_empty() && !required.iter().all(|claim| claims.contains_key(claim)) {
         return Err(JwtError::invalid("JWT payload does not contain the required claims").into());
+    }
+
+    // Custom claim classes validate their value, as `Claim::validatePayload()`.
+    if !refresh_flow {
+        for claim in &config.custom_claims {
+            if let Some(value) = claims.get(&claim.name)
+                && let Err(message) = (claim.validate)(value)
+            {
+                return Err(JwtError::invalid(message).into());
+            }
+        }
     }
 
     let leeway = i64::try_from(config.leeway).unwrap_or(i64::MAX);

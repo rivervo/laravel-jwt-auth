@@ -11,10 +11,12 @@
 - [Guard methods](#guard-methods)
 - [Middleware](#middleware)
 - [Refreshing and the blacklist](#refreshing-and-the-blacklist)
+- [Using tokens directly](#using-tokens-directly)
+- [Where tokens are read from](#where-tokens-are-read-from)
+- [Custom claims](#custom-claims)
 - [Errors](#errors)
 - [Sharing tokens with a PHP application](#sharing-tokens-with-a-php-application)
 - [Differences from PHP](#differences-from-php)
-- [Not yet ported (planned for 0.2)](#not-yet-ported-planned-for-02)
 - [License](#license)
 
 ## Installation
@@ -60,10 +62,10 @@ Every setting of `config/jwt.php` reads the same environment variable:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `JWT_SECRET` | — | The secret for `HS256`, `HS384`, and `HS512`. |
-| `JWT_ALGO` | `HS256` | `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`, `ES256`, or `ES384`. |
+| `JWT_ALGO` | `HS256` | `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`, `ES256`, `ES384`, or `ES512`. |
 | `JWT_PUBLIC_KEY` | — | The public key for `RS*` and `ES*`: PEM contents, or `file://path/to/public.pem`. |
 | `JWT_PRIVATE_KEY` | — | The private key for `RS*` and `ES*`: PEM contents, or `file://path/to/private.pem`. |
-| `JWT_PASSPHRASE` | — | The private key's passphrase. Not supported yet (see below). |
+| `JWT_PASSPHRASE` | — | The passphrase of an encrypted private key (`BEGIN ENCRYPTED PRIVATE KEY`). |
 | `JWT_TTL` | `60` | Minutes a token is valid for. `null` issues tokens that never expire. |
 | `JWT_REFRESH_TTL` | `20160` | Minutes, from the first login, within which a token can be refreshed. `null` for no limit. |
 | `JWT_LEEWAY` | `0` | Seconds of clock skew allowed when checking `exp`, `nbf`, and `iat`. |
@@ -215,6 +217,57 @@ Where `auth:api` answers a rejected request with Laravel's `401 Unauthenticated.
 
 Blacklisted tokens are kept in the default cache store under their `jti` until they can no longer be refreshed. `logout(true)` and `invalidate(true)` blacklist a token for good. `JWT_BLACKLIST_GRACE_PERIOD` keeps a blacklisted token working for a few seconds, for parallel requests that race a refresh.
 
+## Using tokens directly
+
+`JwtAuth` and `JwtFactory` are the `JWTAuth` and `JWTFactory` facades, for tokens without a guard:
+
+```rust
+use laravel_jwt_auth::{JwtAuth, JwtFactory};
+
+// JWTAuth::parseToken()->getPayload()
+let payload = JwtAuth::parse_token(&request)?.get_payload().await?;
+
+// JWTAuth::claims(['role' => 'admin'])->fromUser($user)
+let token = JwtAuth::new(&request).claims([("role", "admin")]).from_user(&user)?;
+
+// JWTFactory::customClaims(['sub' => 'service'])->make(), then JWTAuth::encode($payload)
+let payload = JwtFactory::new("https://example.com").custom_claims([("sub", "service")]).make()?;
+let token = JwtAuth::encode(&payload)?;
+```
+
+`JwtAuth` also has `set_token`, `get_token`, `check`, `check_subject_model`, `refresh` and `invalidate`; `JwtAuth::with_issuer` makes one outside a request. The payload's getters are PHP's: `issuer()`, `issued_at()`, `expiration()`, `not_before()`, `subject()`, `jwt_id()` and `audience()`. `decode_token` verifies a token's signature alone, as the JWT provider's `decode`.
+
+## Where tokens are read from
+
+Tokens are read, in order, from the `Authorization: Bearer` header, the `token` query string parameter, the `token` input field, the `{token}` route parameter and the `token` cookie, as jwt-auth's parser chain does. Change the chain as `setChain`, `setKey`, `setHeaderName`, `setHeaderPrefix` and `addParser` do:
+
+```rust
+use laravel_jwt_auth::{JwtConfig, TokenParser};
+
+Application::configure()
+    .with_config(|config, _| {
+        let parser = &mut config.section_mut::<JwtConfig>().parser;
+        parser.set_key("access_token").set_header_name("x-auth").set_header_prefix("JWT");
+        parser.add_parser(TokenParser::custom(|request| request.header("x-token").map(str::to_owned)));
+    })
+```
+
+## Custom claims
+
+Validate claims of your own, as `Claims\Factory::extend` with a claim class, and change the claims every token gets, as `setDefaultClaims`:
+
+```rust
+use laravel_jwt_auth::{CustomClaim, JwtConfig};
+
+let jwt = config.section_mut::<JwtConfig>();
+jwt.custom_claims.push(CustomClaim::new("tenant", |value| {
+    if value.is_string() { Ok(()) } else { Err("Invalid value provided for claim [tenant]".into()) }
+}));
+jwt.default_claims = ["iss", "iat", "exp", "nbf"].map(str::to_owned).to_vec();
+```
+
+A claim that fails its validator rejects the token as invalid, with your message.
+
 ## Errors
 
 jwt-auth's exceptions are the variants of `JwtError`: `Jwt` (`JWTException`), `TokenExpired`, `TokenInvalid`, `TokenBlacklisted` (`TokenBlacklistedException` extends `TokenInvalidException`, so `is_token_invalid()` is `true` for both), `InvalidClaim`, and `UserNotDefined`. They have jwt-auth's messages. As in a PHP application, one that reaches the error handler renders as a `500`; the middleware turn them into `401`s. Find one in a `laravel::Error` with `error.downcast_ref::<JwtError>()`.
@@ -237,23 +290,16 @@ impl JwtSubject for User {
 - **Credentials.** `attempt`, `validate`, and `once` take a login (the field your provider's `find_for_login` looks up, the email by default) and a password, as Laravel Rust's session guard does, instead of a credentials array.
 - **`prv`** hashes `JwtSubject::jwt_subject_model()`, the Rust type name by default, instead of the PHP class name. Override it to share tokens with PHP.
 - **`sub`** is read back into the user's ID type, so a PHP token's `"1"` finds the user with ID `1`.
-- **The JWT provider** is fixed: jwt-auth's `Lcobucci` provider, implemented with `jsonwebtoken`. `providers.jwt`, `providers.auth`, and `providers.storage` can't be swapped. The lcobucci/jwt 5 rule that an HMAC secret be at least as long as the hash (256 bits for `HS256`) is kept; its 2048-bit minimum for RSA keys isn't checked.
+- **The JWT provider** is fixed: jwt-auth's `Lcobucci` provider, implemented with `jsonwebtoken`, and with the `p521` crate for `ES512`, which `jsonwebtoken` has no algorithm for. `providers.jwt`, `providers.auth`, and `providers.storage` can't be swapped. The lcobucci/jwt 5 rule that an HMAC secret be at least as long as the hash (256 bits for `HS256`) is kept; its 2048-bit minimum for RSA keys isn't checked.
 - **Decoding errors** keep jwt-auth's messages (`Token Signature could not be verified.`, `Wrong number of segments`, ...), but the detail after `Could not decode token:` comes from `jsonwebtoken` rather than lcobucci/jwt.
 - **The blacklist** uses the default cache store without tags (Laravel Rust's cache has none), as jwt-auth does with a store that doesn't support tags; `Blacklist::clear` flushes that store. Laravel Rust's cache has no `forever`, so "forever" entries last ten years, as Laravel's database store keeps them.
 - **`decrypt_cookies`** isn't an option: on `web` routes Laravel Rust's `EncryptCookies` middleware already decrypts the `token` cookie, and elsewhere it's read as sent.
 - **The parser chain** reads the `Authorization` header only, not the `HTTP_AUTHORIZATION` / `REDIRECT_HTTP_AUTHORIZATION` server variables PHP falls back to, which Laravel Rust doesn't have.
 - **`jwt:secret`** can't update the running configuration after writing `.env`, as PHP's sets `jwt.secret` in memory.
+- **Encrypted keys** must be encrypted PKCS#8 (`BEGIN ENCRYPTED PRIVATE KEY`), which `openssl genpkey` and OpenSSL 3's `genrsa` write; OpenSSL's older `Proc-Type: 4,ENCRYPTED` keys aren't read. Convert them with `openssl pkcs8 -topk8`.
+- **Runtime setters** (`setRequiredClaims`, `setRefreshTTL`, `setDefaultClaims`) are fields of `JwtConfig`, set in `with_config`.
+- **Not applicable to Laravel Rust:** publishing the config file (`vendor:publish`), and the Lumen provider and `LumenRouteParams` parser, as Lumen doesn't exist in Rust.
 - **Payload factory state.** PHP's payload factory keeps its claims between calls during a request, so claims can leak from one token into the next one made in the same request; here every token starts from its own claims (refreshing still keeps the old token's claims, as in PHP).
-
-## Not yet ported (planned for 0.2)
-
-- **`JWT_PASSPHRASE`**: private keys encrypted with a passphrase. `jsonwebtoken` reads only unencrypted PEM keys, so setting a passphrase fails with an error that says so.
-- **`ES512`**: `jsonwebtoken` has no ES512 signer; it fails with an error that says so.
-- **The `JWTAuth`, `JWTFactory`, and `JWTProvider` facades**, and `JWTAuth::parseToken()->authenticate()` as a standalone API (the middleware use it internally), `JWTFactory::customClaims()->make()` for tokens without a user, and `JWT::manager()`, `parser()`, `factory()` objects.
-- **Parser customization**: `setKey`, `setHeaderName`, `setHeaderPrefix`, `setChain`, `addParser`, and custom parsers. The chain and the `token` key are fixed.
-- **Claim extensions**: `Claims\Factory::extend` and custom claim classes, `setDefaultClaims`, `setRequiredClaims` / `setRefreshTTL` on the validator at runtime, and the `getExpiration()`-style getters on `Payload`.
-- **The `jwt:secret` `--always-no` / confirm flow on a missing `.env`** works as in PHP; publishing the config file (`vendor:publish`) doesn't apply to Laravel Rust.
-- **The `Lumen` provider and `LumenRouteParams` parser**: Lumen doesn't exist in Rust.
 
 ## License
 

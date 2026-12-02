@@ -78,6 +78,19 @@ pub struct JwtConfig {
     #[env("JWT_BLACKLIST_ENABLED", default = true)]
     pub blacklist_enabled: bool,
 
+    /// Where tokens are read from: the parser chain and its settings.
+    #[section(default = crate::parser::ParserConfig::default())]
+    pub parser: crate::parser::ParserConfig,
+
+    /// The claims every new payload gets: the payload factory's `setDefaultClaims`. `iss`,
+    /// `iat`, `exp`, `nbf` and `jti`.
+    #[section(default = ["iss", "iat", "exp", "nbf", "jti"].map(str::to_owned).to_vec())]
+    pub default_claims: Vec<String>,
+
+    /// Claims of your own and how they are validated: `Claims\Factory::extend`.
+    #[section(default = Vec::new())]
+    pub custom_claims: Vec<crate::payload::CustomClaim>,
+
     /// The seconds that a blacklisted token keeps working, for concurrent requests that send the
     /// same token while it's refreshed. `JWT_BLACKLIST_GRACE_PERIOD`.
     #[env("JWT_BLACKLIST_GRACE_PERIOD", default = 0)]

@@ -4,6 +4,11 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-04
+
+- Requires laravel-rust 0.2. Its `laravel::db::migrations!` macro is now declared at module level (`laravel::db::migrations!(fn migrations = "...");`), so applications on laravel-rust 0.1 stay on the previous release.
+- sha1 0.11 (#1), base64 0.23 (#3); in the tests, sha2 0.11 (#2) and hmac 0.13 (#4).
+
 ## 0.2.2 — 2026-12-02
 
 ### Security

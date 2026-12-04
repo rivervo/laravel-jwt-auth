@@ -148,6 +148,8 @@ pub async fn from_body(request: Request) -> laravel::Result<String> {
         .map_or_else(|| "guest".to_owned(), |user| user.email))
 }
 
+laravel::db::migrations!(fn migrations = "tests/database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -203,7 +205,7 @@ pub fn configure() -> ApplicationBuilder {
                 route.post("/auth/refresh/reset", refresh_resetting_claims);
             });
         })
-        .with_migrations(laravel::db::migrations!("tests/database/migrations"))
+        .with_migrations(migrations())
         .refresh_database()
 }
 
@@ -257,7 +259,7 @@ pub fn claims(token: &str) -> Value {
 /// application issues it.
 pub fn php_token(claims: &Value, secret: &str) -> String {
     use base64::Engine;
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
 
     let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     let header = encode(br#"{"typ":"JWT","alg":"HS256"}"#);

@@ -1,6 +1,6 @@
 [package]
 name = "laravel-jwt-auth"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -12,7 +12,7 @@ categories = ["web-programming", "authentication"]
 include = ["src/**", "Cargo.toml", "README.md", "LICENSE.md", "CHANGELOG.md", "rustfmt.toml"]
 
 [dependencies]
-laravel-rust = { version = "0.1.4", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 hex = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["use_pem", "rust_crypto"] }
@@ -28,7 +28,7 @@ sha1 = "0.11"
 thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1.4", default-features = false, features = ["database", "database-sqlite"] }
-hmac = "0.12"
-sha2 = "0.10"
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite"] }
+hmac = "0.13"
+sha2 = "0.11"
 tempfile = "3"

@@ -29,6 +29,6 @@ thiserror = "2"
 
 [dev-dependencies]
 laravel-rust = { version = "0.1.4", default-features = false, features = ["database", "database-sqlite"] }
-hmac = "0.12"
+hmac = "0.13"
 sha2 = "0.10"
 tempfile = "3"

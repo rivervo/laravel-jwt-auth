@@ -2,9 +2,13 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.0 — 2026-12-17
 
-- Requires laravel-rust 0.4, whose `RequestGuard::user` takes `&mut Request`. Applications on laravel-rust 0.3 keep using the previous release.
+### Changed
+
+- Requires laravel-rust 0.4 (`laravel-rust = "0.4"`). Applications on laravel-rust 0.3 keep using 0.4.x. Thanks @MElkmeshi, #7.
+- `Guard`'s `RequestGuard::user` takes `&mut Request`, as the trait does in laravel-rust 0.4. Code that calls it directly passes `&mut request`.
+- Dependency updates in the lockfile: `indexmap` 2.15.0 (#6), `p521` 0.14.1 (#5).
 
 ## 0.4.0 — 2026-12-09
 

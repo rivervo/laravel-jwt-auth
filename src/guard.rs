@@ -64,7 +64,7 @@ impl<U: Authenticatable> fmt::Debug for Guard<U> {
 impl<U: JwtSubject> RequestGuard for Guard<U> {
     type User = U;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<U>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<U>> {
         let guard = match request.extension::<JwtGuard<U>>() {
             Some(guard) => guard.clone(),
             None => JwtGuard::new(Arc::clone(&self.users), request),
@@ -82,7 +82,6 @@ impl<U: JwtSubject> RequestGuard for Guard<U> {
 ///     route.get("/me", auth::me);
 /// });
 /// ```
-#[must_use]
 pub fn authenticate<U: JwtSubject>() -> AuthenticateVia<Guard<U>> {
     Authenticate::via::<Guard<U>>()
 }

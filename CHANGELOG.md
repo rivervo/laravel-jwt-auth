@@ -2,6 +2,13 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.7.0 — 2026-12-30
+
+### Changed
+
+- Requires laravel-rust 0.7 (`laravel-rust = "0.7"`), skipping 0.6. The crate needed no code changes. Its `JWTGuard::attempt` checks the password through the user provider and doesn't call Laravel's `attempt`, so laravel-rust 0.6's login throttling doesn't apply to it, as PHP jwt-auth has none. A derived user's new `token_can` method has nothing to do with JWTs: without token scopes it returns `true`. Applications on laravel-rust 0.5 keep using 0.6.x. Applications follow the [laravel-rust upgrade guide](https://github.com/laravel/rust-framework/blob/v0.7.0/docs/upgrade.md), through its 0.6 section.
+- Dependency updates in the lockfile, including tokio 1.55.1, reqwest 0.13.6 and thiserror 2.0.27.
+
 ## 0.6.0 — 2026-12-24
 
 ### Changed
